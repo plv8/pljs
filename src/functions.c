@@ -2462,8 +2462,8 @@ void pljs_put_domain_row(pljs_return_state *state, JSValueConst row,
     } else {
       Datum *values = pljs_jsvalue_to_datums(NULL, (JSValue)row, &nulls,
                                              tupdesc, ctx, caller);
-      HeapTuple tuple = heap_form_tuple(tupdesc, values, nulls);
-      HeapTuple checked = tuple;
+      HeapTuple tuple;
+      HeapTuple checked;
 
       /*
        * After the row is converted, whose getters can alter its type.  A row
@@ -2473,12 +2473,18 @@ void pljs_put_domain_row(pljs_return_state *state, JSValueConst row,
       pljs_domain_rowtype(state);
 
       if (state->domain_map != NULL) {
+        tuple = heap_form_tuple(tupdesc, values, nulls);
         checked = execute_attr_map_tuple(tuple, state->domain_map);
       } else {
-        HeapTupleHeaderSetTypeId(checked->t_data,
-                                 state->domain_rowtype->tdtypeid);
-        HeapTupleHeaderSetTypMod(checked->t_data,
-                                 state->domain_rowtype->tdtypmod);
+        /*
+         * The two are laid out alike, so the row is formed as the domain's
+         * row type, and heap_form_tuple() gives it that type's header.  The
+         * header was set by hand, which from PostgreSQL 18.7 overwrote half
+         * of the row type's version, kept in the typmod, and the check
+         * rejected the row as having an outdated tuple descriptor.
+         */
+        tuple = heap_form_tuple(state->domain_rowtype, values, nulls);
+        checked = tuple;
       }
 
       pljs_type_domain_check(state->rettype, HeapTupleGetDatum(checked), false);
