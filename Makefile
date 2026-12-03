@@ -91,6 +91,7 @@ REGRESS = init-extension function json jsonb json_conv types bytea context \
 	pg_return_null_fcinfo \
 	pg_array_undefined_elements \
 	pg_window_polymorphic_args \
+	pg_plv8_report_cases \
 	pg_fallback_type_io \
 	pg_type_io_domains \
 	pg_type_io_typmod \
