@@ -17,7 +17,7 @@ EXTENSION = pljs
 # The releases that can be upgraded from.  Every 1.0.x release has the same SQL
 # objects, so one script (upgrade/from-1.0.x.sql) serves all of them.  The 1.0.5
 # install script is kept so that an upgrade can be tested from a real 1.0.5.
-UPGRADE_FROM = 1.0.0 1.0.1 1.0.3 1.0.4 1.0.5
+UPGRADE_FROM = 1.0.0 1.0.1 1.0.3 1.0.4 1.0.5 1.0.6
 UPGRADE_SQL = $(foreach v,$(UPGRADE_FROM),pljs--$(v)--$(PLJS_VERSION).sql)
 EXTENSION_SQL = pljs--$(PLJS_VERSION).sql $(UPGRADE_SQL) pljs--1.0.5.sql
 DATA = pljs.control $(EXTENSION_SQL)
