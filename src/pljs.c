@@ -34,9 +34,9 @@ PG_FUNCTION_INFO_V1(pljs_call_validator);
 PG_FUNCTION_INFO_V1(pljs_inline_handler);
 
 static Datum call_function(PG_FUNCTION_ARGS, pljs_context *context,
-                           JSValueConst *argv);
+                           JSValueConst *argv, int argc);
 static Datum call_srf_function(PG_FUNCTION_ARGS, pljs_context *context,
-                               JSValueConst *argv);
+                               JSValueConst *argv, int argc);
 static Datum convert_result(FunctionCallInfo fcinfo, pljs_context *context,
                             Oid rettype, JSValue ret);
 
@@ -902,26 +902,56 @@ static Oid pljs_resolve_argtype(FunctionCallInfo fcinfo, Oid argtype,
  *
  * Allocates and creates an array of arguments as Javascript values.
  *
+ * A VARIADIC `"any"` function is declared with one argument for all of its
+ * variadic ones, but PostgreSQL passes each of them separately, so the call
+ * can have more input arguments than the function declares.  Those are
+ * converted too, after the declared ones, each by its own type: they were
+ * left out, and `arguments` held only the first.  Called with `VARIADIC
+ * ARRAY[...]`, the function gets the array as its one argument, as before.
+ *
  * @param fcinfo #FunctionCallInfo
  * @param proctuple #HeapTuple
  * @param context #pljs_context
  * @param argc @c int* - set to the number of values in the array, all of
  * which the caller owns
+ * @param call_argc @c int* - set to the number of input arguments the call
+ * has, the first that many values of the array
  * @returns an array of #JSValueConst values of the function arguments
  */
 static JSValueConst *convert_arguments_to_javascript(FunctionCallInfo fcinfo,
                                                      HeapTuple proctuple,
                                                      pljs_context *context,
-                                                     int *argc) {
+                                                     int *argc,
+                                                     int *call_argc) {
   char **arguments;
   Oid *argtypes = NULL;
   char *argmodes;
   int nargs;
+  int declared_inargs = 0;
+  int call_inargs;
+  int size;
 
   nargs = get_func_arg_info(proctuple, &argtypes, &arguments, &argmodes);
-  *argc = nargs;
 
-  JSValueConst *argv = (JSValueConst *)palloc(sizeof(JSValueConst) * nargs);
+  for (int i = 0; i < nargs; i++) {
+    if (pljs_argmode_is_input(argmodes ? argmodes[i] : PROARGMODE_IN)) {
+      declared_inargs++;
+    }
+  }
+
+  call_inargs = declared_inargs;
+
+  if (fcinfo != NULL &&
+      ((Form_pg_proc)GETSTRUCT(proctuple))->provariadic == ANYOID &&
+      fcinfo->nargs > declared_inargs) {
+    call_inargs = fcinfo->nargs;
+  }
+
+  size = Max(nargs, call_inargs);
+  *argc = size;
+  *call_argc = call_inargs;
+
+  JSValueConst *argv = (JSValueConst *)palloc(sizeof(JSValueConst) * size);
   int inargs = 0;
 
   WindowObject window_obj = PG_WINDOW_OBJECT();
@@ -933,7 +963,7 @@ static JSValueConst *convert_arguments_to_javascript(FunctionCallInfo fcinfo,
    * converted so far stayed in the runtime -- a 1MB text argument for every
    * call whose next argument was a multidimensional array.
    */
-  for (int i = 0; i < nargs; i++) {
+  for (int i = 0; i < size; i++) {
     argv[i] = JS_UNDEFINED;
   }
 
@@ -972,10 +1002,27 @@ static JSValueConst *convert_arguments_to_javascript(FunctionCallInfo fcinfo,
 
       inargs++;
     }
+
+    /* The rest of a VARIADIC "any" function's arguments. */
+    for (; inargs < call_inargs; inargs++) {
+      Datum arg;
+      bool is_null;
+
+      if (is_window) {
+        arg = WinGetFuncArgCurrent(window_obj, inargs, &is_null);
+      } else {
+        arg = fcinfo->args[inargs].value;
+        is_null = fcinfo->args[inargs].isnull;
+      }
+
+      argv[inargs] =
+          pljs_datum_to_jsvalue(pljs_resolve_argtype(fcinfo, ANYOID, inargs),
+                                arg, is_null, !is_window, context->ctx);
+    }
   }
   PG_CATCH();
   {
-    for (int i = 0; i < nargs; i++) {
+    for (int i = 0; i < size; i++) {
       JS_FreeValue(context->ctx, argv[i]);
     }
 
@@ -1173,6 +1220,8 @@ typedef struct pljs_dispatch_run {
   FunctionCallInfo fcinfo;
   pljs_context *context;
   JSValueConst *argv;
+  int call_argc; /* the input arguments the call has, see
+                    convert_arguments_to_javascript() */
   bool is_trigger;
   Datum retval;
 } pljs_dispatch_run;
@@ -1188,9 +1237,11 @@ static void dispatch_run(void *arg) {
   if (run->is_trigger) {
     run->retval = call_trigger(run->fcinfo, run->context);
   } else if (run->context->function->is_srf) {
-    run->retval = call_srf_function(run->fcinfo, run->context, run->argv);
+    run->retval =
+        call_srf_function(run->fcinfo, run->context, run->argv, run->call_argc);
   } else {
-    run->retval = call_function(run->fcinfo, run->context, run->argv);
+    run->retval =
+        call_function(run->fcinfo, run->context, run->argv, run->call_argc);
   }
 }
 
@@ -1201,6 +1252,7 @@ static Datum dispatch_call(FunctionCallInfo fcinfo) {
   /* Read in the PG_FINALLY below. */
   JSValueConst *volatile argv = NULL;
   volatile int argc = 0;
+  int call_argc = 0;
 
   bool is_trigger = CALLED_AS_TRIGGER(fcinfo);
   pljs_context context = {0};
@@ -1282,7 +1334,8 @@ static Datum dispatch_call(FunctionCallInfo fcinfo) {
     // Call as a function.
     int nargs;
 
-    argv = convert_arguments_to_javascript(fcinfo, proctuple, &context, &nargs);
+    argv = convert_arguments_to_javascript(fcinfo, proctuple, &context, &nargs,
+                                           &call_argc);
     argc = nargs;
   }
 
@@ -1291,6 +1344,7 @@ static Datum dispatch_call(FunctionCallInfo fcinfo) {
   pljs_dispatch_run run = {.fcinfo = fcinfo,
                            .context = &context,
                            .argv = argv,
+                           .call_argc = call_argc,
                            .is_trigger = is_trigger};
 
   /*
@@ -2001,10 +2055,11 @@ static Datum call_trigger(FunctionCallInfo fcinfo, pljs_context *context) {
  * @param fcinfo #FunctionCallInfo
  * @param context #pljs_context
  * @param argv #JSValueConst - array of arguments as Javascript values
+ * @param argc @c int - how many of them the call has
  * @returns #Datum containing the return value from the function
  */
 static Datum call_function(FunctionCallInfo fcinfo, pljs_context *context,
-                           JSValueConst *argv) {
+                           JSValueConst *argv, int argc) {
   MemoryContext execution_context = AllocSetContextCreate(
       CurrentMemoryContext, "PLJS Function Memory Context (call_function)",
       ALLOCSET_SMALL_SIZES);
@@ -2041,8 +2096,8 @@ static Datum call_function(FunctionCallInfo fcinfo, pljs_context *context,
    */
   JS_UpdateStackTop(JS_GetRuntime(context->ctx));
 
-  JSValue ret = JS_Call(context->ctx, context->js_function, JS_UNDEFINED,
-                        context->function->inargs, argv);
+  JSValue ret =
+      JS_Call(context->ctx, context->js_function, JS_UNDEFINED, argc, argv);
 
   if (JS_IsException(ret)) {
     char *message = NULL, *pg_detail = NULL, *sqlstate = NULL;
@@ -2284,10 +2339,11 @@ static void put_returned_row_free(pljs_return_state *state, JSValue row,
  * @param fcinfo #FunctionCallInfo
  * @param context #pljs_context
  * @param argv #JSValueConst - array of arguments as Javascript values
+ * @param argc @c int - how many of them the call has
  * @returns #Datum containing the return value from the function
  */
 static Datum call_srf_function(FunctionCallInfo fcinfo, pljs_context *context,
-                               JSValueConst *argv) {
+                               JSValueConst *argv, int argc) {
   pljs_return_state *state = NULL;
   MemoryContext execution_context = AllocSetContextCreate(
       CurrentMemoryContext,
@@ -2420,8 +2476,8 @@ static Datum call_srf_function(FunctionCallInfo fcinfo, pljs_context *context,
    */
   JS_UpdateStackTop(JS_GetRuntime(context->ctx));
 
-  JSValue ret = JS_Call(context->ctx, context->js_function, JS_UNDEFINED,
-                        context->function->inargs, argv);
+  JSValue ret =
+      JS_Call(context->ctx, context->js_function, JS_UNDEFINED, argc, argv);
 
   if (JS_IsException(ret)) {
     char *message = NULL, *pg_detail = NULL, *sqlstate = NULL;
