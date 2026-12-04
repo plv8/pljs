@@ -76,7 +76,20 @@ CREATE FUNCTION cex_jsonb(x jsonb) RETURNS text LANGUAGE pljs AS $$
 $$;
 
 SELECT cex_jsonb('{"a": [1, {"b": "c", "1": 2}], "d": {"e": null}, "f": true}');
-SELECT length(cex_jsonb((repeat('[', 3000) || repeat(']', 3000))::jsonb));
+-- A deep value is measured by walking it, not with JSON.stringify(), whose
+-- native recursion takes more stack for each level with newer compilers: built
+-- with the gcc of Ubuntu 26.04 it ran past QuickJS's stack limit at 3,000
+-- levels, though the value had been converted.
+CREATE FUNCTION cex_jsonb_depth(x jsonb) RETURNS int LANGUAGE pljs AS $$
+  let depth = 0;
+  while (Array.isArray(x)) {
+    depth++;
+    x = x[0];
+  }
+  return depth;
+$$;
+
+SELECT cex_jsonb_depth((repeat('[', 3000) || repeat(']', 3000))::jsonb);
 
 -- A number too large for a double raises, with nothing built so far left
 -- behind.
@@ -84,6 +97,7 @@ SELECT cex_jsonb('{"a": {"b": [1, 1e400]}}');
 
 SELECT 1 AS still_connected;
 
+DROP FUNCTION cex_jsonb_depth(jsonb);
 DROP FUNCTION cex_jsonb(jsonb);
 DROP FUNCTION cex_typeof_column(cex_row);
 DROP TYPE cex_row;
