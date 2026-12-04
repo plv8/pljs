@@ -119,7 +119,8 @@ REGRESS = init-extension function json jsonb json_conv types bytea context \
 	pg_argument_positions \
 	pg_encoding_text \
 	pg_resource_cleanup \
-	pg_parallel_mode
+	pg_parallel_mode \
+	pg_quickjs_symbols
 
 all: deps/quickjs/quickjs.h deps/quickjs/libquickjs.a pljs--$(PLJS_VERSION).sql
 
