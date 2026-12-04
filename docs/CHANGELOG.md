@@ -56,6 +56,7 @@ Released _December 4, 2026_.
 - Support for PostgreSQL 19
 - Use `PG_MODULE_MAGIC_EXT` in PostgreSQL 18 and later
 - Fix `SETOF` domain over composite returns failing with "using outdated tuple descriptor when deforming row type" on PostgreSQL minor releases with attribute versioning
+- Fix `localeCompare()` and `normalize()` crashing the backend on Linux, by building QuickJS with hidden symbols so the postgres binary's `unicode_normalize()` is no longer called in place of QuickJS's
 - Fix composite SRF (`RETURNS TABLE`) to correctly handle array returns
 - Fix use after free in cursor management
 - Fix mingw64/Windows JSONB crash
@@ -73,6 +74,7 @@ Released _December 4, 2026_.
 - Fix leaks of property name enumerations, per-call parameter and result allocations, rendered numeric strings, validator state, and QuickJS state on cache reset
 - Fix reference counting of cached functions handed to JavaScript
 - Resolve window function argument types per call rather than per function
+- Pass every argument of a `VARIADIC "any"` function to JavaScript; only the first one was passed, and the rest were dropped
 - Convert types without a dedicated conversion (`uuid`, `money`, enums, etc.) through their own I/O functions instead of their internal bytes
 - Convert domains as their base type and check them against the domain, applying typmods and checking NULLs on every path
 - Report NULL composite and record results correctly, and return void from void functions

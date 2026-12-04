@@ -127,6 +127,8 @@ REGRESS = init-extension function json jsonb json_conv types bytea context \
 	pg_encoding_text \
 	pg_resource_cleanup \
 	pg_parallel_mode \
+	pg_quickjs_symbols \
+	pg_variadic_any \
 	hooks \
 	privileges \
 	dump_restore \
