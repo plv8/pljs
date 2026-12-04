@@ -1,9 +1,11 @@
 #include "postgres.h"
 
 #include "catalog/objectaccess.h"
+#include "catalog/pg_proc.h"
 #include "miscadmin.h"
 #include "executor/executor.h"
 #include "executor/spi.h"
+#include "access/htup_details.h"
 #include "access/sdir.h"
 #include "nodes/pathnodes.h"
 #include "optimizer/pathnode.h"
@@ -12,6 +14,7 @@
 #include "optimizer/planner.h"
 #include "utils/builtins.h"
 #include "utils/elog.h"
+#include "utils/syscache.h"
 
 #include "pljs.h"
 
@@ -36,7 +39,9 @@ static get_relation_info_hook_type prev_get_relation_info = NULL;
 static needs_fmgr_hook_type prev_needs_fmgr = NULL;
 static fmgr_hook_type prev_fmgr = NULL;
 static object_access_hook_type prev_object_access = NULL;
+#if PG_VERSION_NUM >= 150000
 static object_access_hook_type_str prev_object_access_str = NULL;
+#endif
 static emit_log_hook_type prev_emit_log = NULL;
 
 /* Per-hook recursion depth counters. Each hook tracks its own depth so
@@ -71,8 +76,10 @@ static const char *cmdtype_to_string(CmdType operation) {
     return "UPDATE";
   case CMD_DELETE:
     return "DELETE";
+#if PG_VERSION_NUM >= 150000
   case CMD_MERGE:
     return "MERGE";
+#endif
   case CMD_UTILITY:
     return "UTILITY";
   case CMD_NOTHING:
@@ -105,8 +112,10 @@ static const char *upperrelkind_to_string(UpperRelationKind kind) {
     return "group_agg";
   case UPPERREL_WINDOW:
     return "window";
+#if PG_VERSION_NUM >= 150000
   case UPPERREL_PARTIAL_DISTINCT:
     return "partial_distinct";
+#endif
   case UPPERREL_DISTINCT:
     return "distinct";
   case UPPERREL_ORDERED:
@@ -149,8 +158,10 @@ static const char *objectaccess_to_string(ObjectAccessType access) {
     return "namespace_search";
   case OAT_FUNCTION_EXECUTE:
     return "function_execute";
+#if PG_VERSION_NUM >= 130000
   case OAT_TRUNCATE:
     return "truncate";
+#endif
   default:
     return "unknown";
   }
@@ -185,7 +196,9 @@ static const char *error_severity_to_string(int elevel) {
   case NOTICE:
     return "NOTICE";
   case WARNING:
+#ifdef WARNING_CLIENT_ONLY
   case WARNING_CLIENT_ONLY:
+#endif
     return "WARNING";
   case ERROR:
     return "ERROR";
@@ -346,14 +359,14 @@ static JSValue pljs_object_access_str_to_jsvalue(JSContext *ctx,
  */
 
 /**
- * @brief Get or create a JSContext for the current user.
+ * @brief Get or create a JSContext for the current user and function owner.
  */
-static JSContext *pljs_get_or_create_context(void) {
-  pljs_context_cache_value *entry = pljs_cache_context_find(GetUserId());
+static JSContext *pljs_get_or_create_context(Oid user_id, Oid owner_id) {
+  pljs_context_cache_value *entry = pljs_cache_context_find(user_id, owner_id);
   if (entry)
     return entry->ctx;
 
-  return pljs_create_context();
+  return pljs_create_context(user_id, owner_id);
 }
 
 /**
@@ -366,10 +379,9 @@ static JSValue pljs_resolve_hook_function(const char *funcname,
                                           JSContext **out_ctx) {
   JSContext *ctx;
   Oid funcoid;
+  Oid user_id = GetUserId();
+  Oid owner_id = user_id;
   JSValue func;
-
-  ctx = pljs_get_or_create_context();
-  *out_ctx = ctx;
 
   if (strchr(funcname, '(') == NULL) {
     funcoid = DatumGetObjectId(
@@ -378,6 +390,16 @@ static JSValue pljs_resolve_hook_function(const char *funcname,
     funcoid = DatumGetObjectId(
         DirectFunctionCall1(regprocedurein, CStringGetDatum(funcname)));
   }
+
+  HeapTuple proctuple =
+      SearchSysCache(PROCOID, ObjectIdGetDatum(funcoid), 0, 0, 0);
+  if (HeapTupleIsValid(proctuple)) {
+    owner_id = ((Form_pg_proc)GETSTRUCT(proctuple))->proowner;
+    ReleaseSysCache(proctuple);
+  }
+
+  ctx = pljs_get_or_create_context(user_id, owner_id);
+  *out_ctx = ctx;
 
   func = pljs_find_js_function(funcoid, ctx);
   return func;
@@ -561,10 +583,14 @@ static PlannedStmt *pljs_planner_hook(Query *parse, const char *query_string,
                                       int cursorOptions,
                                       ParamListInfo boundParams,
                                       ExplainState *es) {
-#else
+#elif PG_VERSION_NUM >= 130000
 static PlannedStmt *pljs_planner_hook(Query *parse, const char *query_string,
                                       int cursorOptions,
                                       ParamListInfo boundParams) {
+#else
+static PlannedStmt *pljs_planner_hook(Query *parse, int cursorOptions,
+                                      ParamListInfo boundParams) {
+  const char *query_string = NULL;
 #endif
   if (pljs_hook_is_active(configuration.hook_planner)) {
     if (depth_planner >= configuration.hooks_max_depth) {
@@ -621,11 +647,16 @@ static PlannedStmt *pljs_planner_hook(Query *parse, const char *query_string,
   else
     return standard_planner(parse, query_string, cursorOptions, boundParams,
                             es);
-#else
+#elif PG_VERSION_NUM >= 130000
   if (prev_planner)
     return prev_planner(parse, query_string, cursorOptions, boundParams);
   else
     return standard_planner(parse, query_string, cursorOptions, boundParams);
+#else
+  if (prev_planner)
+    return prev_planner(parse, cursorOptions, boundParams);
+  else
+    return standard_planner(parse, cursorOptions, boundParams);
 #endif
 }
 
@@ -1091,6 +1122,7 @@ static void pljs_object_access_hook(ObjectAccessType access, Oid classId,
     prev_object_access(access, classId, objectId, subId, arg);
 }
 
+#if PG_VERSION_NUM >= 150000
 static void pljs_object_access_str_hook(ObjectAccessType access, Oid classId,
                                         const char *objectStr, int subId,
                                         void *arg) {
@@ -1138,6 +1170,7 @@ static void pljs_object_access_str_hook(ObjectAccessType access, Oid classId,
   if (prev_object_access_str)
     prev_object_access_str(access, classId, objectStr, subId, arg);
 }
+#endif
 
 /**
  * @brief emit_log_hook callback.
@@ -1260,8 +1293,10 @@ void pljs_hooks_install(void) {
   prev_object_access = object_access_hook;
   object_access_hook = pljs_object_access_hook;
 
+#if PG_VERSION_NUM >= 150000
   prev_object_access_str = object_access_hook_str;
   object_access_hook_str = pljs_object_access_str_hook;
+#endif
 
   prev_emit_log = emit_log_hook;
   emit_log_hook = pljs_emit_log_hook;
