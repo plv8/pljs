@@ -74,6 +74,7 @@ Released _December 4, 2026_.
 - Fix leaks of property name enumerations, per-call parameter and result allocations, rendered numeric strings, validator state, and QuickJS state on cache reset
 - Fix reference counting of cached functions handed to JavaScript
 - Resolve window function argument types per call rather than per function
+- Pass every argument of a `VARIADIC "any"` function to JavaScript; only the first one was passed, and the rest were dropped
 - Convert types without a dedicated conversion (`uuid`, `money`, enums, etc.) through their own I/O functions instead of their internal bytes
 - Convert domains as their base type and check them against the domain, applying typmods and checking NULLs on every path
 - Report NULL composite and record results correctly, and return void from void functions
