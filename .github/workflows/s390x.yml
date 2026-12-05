@@ -1,0 +1,45 @@
+name: pljs s390x (big-endian, QEMU)
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  s390x:
+    # GitHub has no s390x runners, so the build and tests run in an s390x
+    # Debian container emulated with QEMU on an x86_64 runner.  This is the
+    # big-endian check: byte order bugs and the *_1.out expected files only
+    # show up here.
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: debian:trixie
+            pg: 17
+
+    steps:
+      - name: Checkout pljs extension code
+        uses: actions/checkout@v5
+        # No submodules: the Makefile initializes deps/quickjs itself and
+        # applies patches/ when it does, which it skips if quickjs.h exists.
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: s390x
+          # Older binfmt images crash frequently under s390x.
+          image: tonistiigi/binfmt:qemu-v8.1.5
+
+      - name: Build and test pljs on s390x with PostgreSQL ${{ matrix.pg }}
+        id: regression-tests
+        run: |
+          docker run --rm --platform linux/s390x \
+            -v "$PWD:/src" -w /src \
+            ${{ matrix.image }} \
+            .github/scripts/emulated-test.sh ${{ matrix.pg }}
+
+      - name: Print regression.diffs if regression tests failed
+        if: failure() && steps.regression-tests.outcome != 'success'
+        run: |
+          cat regression.diffs || true

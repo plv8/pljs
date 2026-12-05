@@ -1,6 +1,6 @@
 .PHONY: lintcheck format cleansql docs clean test all
 
-PLJS_VERSION = 1.0.6
+PLJS_VERSION = 1.0.7
 
 PG_CONFIG ?= pg_config
 PGXS := $(shell $(PG_CONFIG) --pgxs)
@@ -129,11 +129,19 @@ include $(PGXS)
 
 src/pljs.o: deps/quickjs/libquickjs.a
 
+# Every object includes the QuickJS headers, which exist only once the
+# submodule is initialized and patched, and the library links against
+# libquickjs.a.  Without these a parallel build of a fresh checkout compiles
+# before the headers are there.
+$(OBJS) $(OBJS:.o=.bc): | deps/quickjs/quickjs.h
+$(shlib): deps/quickjs/libquickjs.a
+
 deps/quickjs/quickjs.h:
 	mkdir -p deps
 	git submodule update --init --recursive
 	patch -p1 <patches/01-shared-lib-build
 	patch -p1 <patches/02-unicode-conflict
+	patch -p1 <patches/03-bigint-to-string
 
 deps/quickjs/libquickjs.a: deps/quickjs/quickjs.h
 	cd deps/quickjs && make

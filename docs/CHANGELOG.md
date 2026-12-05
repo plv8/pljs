@@ -78,3 +78,10 @@ Released _December 4, 2026_.
 - Convert types without a dedicated conversion (`uuid`, `money`, enums, etc.) through their own I/O functions instead of their internal bytes
 - Convert domains as their base type and check them against the domain, applying typmods and checking NULLs on every path
 - Report NULL composite and record results correctly, and return void from void functions
+
+### 1.0.7
+
+- Additional fixes for big-endian
+- Some fixes for a bad 1.0.6 release (thanks Christoph Berg)
+- Better big-endian support and tests / actions
+- Add PG14 and 15 to the testing matrix
