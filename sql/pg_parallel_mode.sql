@@ -137,7 +137,15 @@ CREATE FUNCTION pm_find() RETURNS text LANGUAGE pljs PARALLEL SAFE AS $$
   }
 $$;
 
-SET debug_parallel_query = on;
+-- debug_parallel_query was force_parallel_mode before PostgreSQL 16.
+SELECT CASE WHEN current_setting('server_version_num')::int >= 160000
+            THEN 'true' ELSE 'false' END AS has_debug_parallel_query \gset
+\if :has_debug_parallel_query
+\set pm_parallel_guc debug_parallel_query
+\else
+\set pm_parallel_guc force_parallel_mode
+\endif
+SET :pm_parallel_guc = on;
 
 SELECT * FROM pm_rows();
 
@@ -154,7 +162,7 @@ SELECT * FROM pm_checked_rows();
 
 SELECT pm_find();
 
-RESET debug_parallel_query;
+RESET :pm_parallel_guc;
 
 -- A cursor opened before, fetched from the leader, with a savepoint of the
 -- caller's open.
@@ -180,7 +188,7 @@ BEGIN;
 SELECT pm_open();
 SAVEPOINT pm_savepoint;
 INSERT INTO pm_saved VALUES (1);
-SET LOCAL debug_parallel_query = on;
+SET LOCAL :pm_parallel_guc = on;
 SELECT pm_fetch(i) FROM pm_table;
 SELECT count(*) AS saved FROM pm_saved;
 RELEASE SAVEPOINT pm_savepoint;

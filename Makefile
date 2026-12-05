@@ -134,6 +134,7 @@ deps/quickjs/quickjs.h:
 	git submodule update --init --recursive
 	patch -p1 <patches/01-shared-lib-build
 	patch -p1 <patches/02-unicode-conflict
+	patch -p1 <patches/03-bigint-to-string
 
 deps/quickjs/libquickjs.a: deps/quickjs/quickjs.h
 	cd deps/quickjs && make
