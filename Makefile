@@ -129,6 +129,13 @@ include $(PGXS)
 
 src/pljs.o: deps/quickjs/libquickjs.a
 
+# Every object includes the QuickJS headers, which exist only once the
+# submodule is initialized and patched, and the library links against
+# libquickjs.a.  Without these a parallel build of a fresh checkout compiles
+# before the headers are there.
+$(OBJS) $(OBJS:.o=.bc): | deps/quickjs/quickjs.h
+$(shlib): deps/quickjs/libquickjs.a
+
 deps/quickjs/quickjs.h:
 	mkdir -p deps
 	git submodule update --init --recursive
