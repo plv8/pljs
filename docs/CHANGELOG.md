@@ -81,6 +81,8 @@ Released _December 4, 2026_.
 
 ### 1.0.7
 
+Released _December 12, 2026_
+
 - Additional fixes for big-endian
 - Some fixes for a bad 1.0.6 release (thanks Christoph Berg)
 - Better big-endian support and tests / actions
