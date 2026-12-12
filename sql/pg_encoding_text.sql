@@ -8,9 +8,13 @@
 -- longer equalled itself.  Everything below is ASCII, so what is compared is
 -- only what pljs converted.
 SELECT current_database() AS et_regress_db \gset
+-- LOCALE_PROVIDER exists since PostgreSQL 15; before that libc was the only
+-- provider, so the clause is not needed.
+SELECT CASE WHEN current_setting('server_version_num')::int >= 150000
+            THEN 'LOCALE_PROVIDER libc' ELSE '' END AS locale_provider \gset
 DROP DATABASE IF EXISTS pljs_et_latin1;
 CREATE DATABASE pljs_et_latin1 ENCODING 'LATIN1' LOCALE 'C'
-  LOCALE_PROVIDER libc TEMPLATE template0;
+  :locale_provider TEMPLATE template0;
 \c pljs_et_latin1
 CREATE EXTENSION pljs;
 

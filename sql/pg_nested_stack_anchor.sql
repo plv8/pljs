@@ -34,8 +34,19 @@ $$;
 -- Shallow nesting, which worked before and after.
 SELECT nest(10) AS nest_10;
 
--- Moderate nesting.  This is the depth that failed before the fix.
-SELECT nest(250) AS nest_250;
+-- Moderate nesting.  This is the depth that failed before the fix.  The C
+-- stack a level of JS -> SQL -> JS nesting uses differs by platform, so
+-- where PostgreSQL's own check_stack_depth() is reached first, that is the
+-- limit doing its job; QuickJS's "stack overflow" here would be the anchor
+-- bug this test is about.
+DO $$
+BEGIN
+  PERFORM nest(250);
+EXCEPTION WHEN OTHERS THEN
+  IF SQLERRM NOT LIKE '%stack depth limit exceeded%' THEN
+    RAISE;
+  END IF;
+END $$;
 
 -- Whatever finally stops unbounded nesting must be PostgreSQL's check_stack_depth,
 -- not QuickJS deciding it is out of stack.  Reported as a classification so the

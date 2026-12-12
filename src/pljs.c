@@ -170,7 +170,7 @@ void _PG_init(void) {
 
   // Set up a memory limit if it exists.
   if (configuration.memory_limit) {
-    JS_SetMemoryLimit(rt, configuration.memory_limit * 1024 * 1024);
+    JS_SetMemoryLimit(rt, (size_t)configuration.memory_limit * 1024 * 1024);
   }
 }
 
@@ -207,11 +207,10 @@ void pljs_guc_init(void) {
       NULL, NULL);
 #endif
 
-  DefineCustomIntVariable("pljs.memory_limit",
-                          gettext_noop("Runtime limit in MBytes"),
-                          gettext_noop("The default value is 512 MB"),
-                          (int *)&configuration.memory_limit, 512, 64, 3096,
-                          PGC_SUSET, 0, NULL, pljs_assign_memory_limit, NULL);
+  DefineCustomIntVariable(
+      "pljs.memory_limit", gettext_noop("Runtime limit in MBytes"),
+      gettext_noop("The default value is 512 MB"), &configuration.memory_limit,
+      512, 64, 3096, PGC_SUSET, 0, NULL, pljs_assign_memory_limit, NULL);
 
   DefineCustomStringVariable(
       "pljs.start_proc",

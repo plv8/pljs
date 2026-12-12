@@ -35,7 +35,12 @@
 
 // pljs current runtime configuration.
 typedef struct pljs_configuration {
-  size_t memory_limit;
+  /*
+   * An int, because it is a DefineCustomIntVariable(): a size_t here is
+   * written through an int pointer, and on a big-endian machine that write
+   * lands in the high half, so the value read back is 64 * 2**32, not 64.
+   */
+  int memory_limit;
   char *start_proc;
   int execution_timeout;
 } pljs_configuration;
