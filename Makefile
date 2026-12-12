@@ -123,7 +123,11 @@ REGRESS = init-extension function json jsonb json_conv types bytea context \
 	pg_quickjs_symbols \
 	pg_variadic_any
 
-all: deps/quickjs/quickjs.h deps/quickjs/libquickjs.a pljs--$(PLJS_VERSION).sql
+QUICKJS_PATCHES = patches/01-shared-lib-build patches/02-unicode-conflict \
+	patches/03-bigint-to-string
+QUICKJS_STAMP = deps/.quickjs-patched
+
+all: $(QUICKJS_STAMP) deps/quickjs/libquickjs.a pljs--$(PLJS_VERSION).sql
 
 include $(PGXS)
 
@@ -133,18 +137,30 @@ src/pljs.o: deps/quickjs/libquickjs.a
 # submodule is initialized and patched, and the library links against
 # libquickjs.a.  Without these a parallel build of a fresh checkout compiles
 # before the headers are there.
-$(OBJS) $(OBJS:.o=.bc): | deps/quickjs/quickjs.h
+$(OBJS) $(OBJS:.o=.bc): | $(QUICKJS_STAMP)
 $(shlib): deps/quickjs/libquickjs.a
 
-deps/quickjs/quickjs.h:
+# Preparing QuickJS is tracked by a stamp file rather than by quickjs.h, which
+# is present as soon as the submodule is checked out, patched or not: a
+# submodule reset to upstream would otherwise be built without the patches.
+# In a git checkout the submodule is updated and reset to its pristine state
+# before patching, so a changed patch applies cleanly.  Outside one (a release
+# tarball), a patch that is already applied is skipped.
+$(QUICKJS_STAMP): $(QUICKJS_PATCHES)
 	mkdir -p deps
-	git submodule update --init --recursive
-	patch -p1 <patches/01-shared-lib-build
-	patch -p1 <patches/02-unicode-conflict
-	patch -p1 <patches/03-bigint-to-string
+	if [ -e .git ]; then git submodule update --init --recursive; fi
+	if [ -e deps/quickjs/.git ]; then git -C deps/quickjs checkout -- .; fi
+	for p in $(QUICKJS_PATCHES); do \
+		if patch -p1 -R -f -s --dry-run <$$p >/dev/null 2>&1; then \
+			echo "$$p is already applied"; \
+		else \
+			patch -p1 -N <$$p || exit 1; \
+		fi; \
+	done
+	touch $@
 
-deps/quickjs/libquickjs.a: deps/quickjs/quickjs.h
-	cd deps/quickjs && make
+deps/quickjs/libquickjs.a: $(QUICKJS_STAMP)
+	cd deps/quickjs && $(MAKE)
 
 format:
 	clang-format -i $(SRCS) src/pljs.h
@@ -154,8 +170,6 @@ pljs--$(PLJS_VERSION).sql: pljs.sql
 
 lintcheck:
 	clang-tidy $(SRCS) -- $(LINTFLAGS) -I$(INCLUDEDIR) -I$(INCLUDEDIR_SERVER) -I$(PWD) --std=c11
-
-all: deps/quickjs/quickjs.h deps/quickjs/libquickjs.a pljs--$(PLJS_VERSION).sql
 
 clean: cleansql
 
